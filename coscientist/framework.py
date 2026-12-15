@@ -4,16 +4,15 @@ setups the agents, and organizes the multi-agent system. The framework will be c
 by a supervisor agent.
 """
 
+import asyncio
 import logging
 import math
 import random
 
 import numpy as np
-from langchain_anthropic import ChatAnthropic
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
+from langchain_openai import OpenAIEmbeddings
 
 from coscientist.evolution_agent import build_evolution_agent
 from coscientist.final_report_agent import build_final_report_agent
@@ -25,38 +24,10 @@ from coscientist.generation_agent import (
 from coscientist.global_state import CoscientistStateManager
 from coscientist.literature_review_agent import build_literature_review_agent
 from coscientist.meta_review_agent import build_meta_review_agent
+from coscientist.models import ANTHROPIC, FAST, RESEARCH_MODELS, make_chat
 from coscientist.reasoning_types import ReasoningType
 from coscientist.reflection_agent import build_deep_verification_agent
 from coscientist.supervisor_agent import build_supervisor_agent
-
-# Generally reasoning models are better suited for the scientific reasoning
-# tasks entailed by the Coscientist system.
-_SMARTER_LLM_POOL = {
-    "o3": ChatOpenAI(model="o3", max_tokens=50_000, max_retries=3),
-    "gemini-2.5-pro": ChatGoogleGenerativeAI(
-        model="gemini-2.5-pro",
-        temperature=1.0,
-        max_retries=3,
-        max_tokens=50_000,
-    ),
-    "claude-sonnet-4-20250514": ChatAnthropic(
-        model="claude-sonnet-4-20250514", max_tokens=50_000, max_retries=3
-    ),
-}
-_CHEAPER_LLM_POOL = {
-    "o4-mini": ChatOpenAI(model="o4-mini", max_tokens=50_000, max_retries=3),
-    "gemini-2.5-flash": ChatGoogleGenerativeAI(
-        model="gemini-2.5-flash",
-        temperature=1.0,
-        max_retries=3,
-        max_tokens=50_000,
-    ),
-    # Anthropic doesn't have a good cheaper model
-    "claude-sonnet-4-20250514": ChatAnthropic(
-        model="claude-sonnet-4-20250514", max_tokens=50_000, max_retries=3
-    ),
-}
-
 
 class CoscientistConfig:
     """
@@ -89,33 +60,38 @@ class CoscientistConfig:
 
     def __init__(
         self,
-        literature_review_agent_llm: BaseChatModel = _SMARTER_LLM_POOL[
-            "claude-sonnet-4-20250514"
-        ],
-        generation_agent_llms: dict[str, BaseChatModel] = _SMARTER_LLM_POOL,
-        reflection_agent_llms: dict[str, BaseChatModel] = _SMARTER_LLM_POOL,
-        evolution_agent_llms: dict[str, BaseChatModel] = _SMARTER_LLM_POOL,
-        meta_review_agent_llm: BaseChatModel = _CHEAPER_LLM_POOL["gemini-2.5-flash"],
-        supervisor_agent_llm: BaseChatModel = _SMARTER_LLM_POOL[
-            "claude-sonnet-4-20250514"
-        ],
-        final_report_agent_llm: BaseChatModel = _SMARTER_LLM_POOL[
-            "claude-sonnet-4-20250514"
-        ],
-        proximity_agent_embedding_model: Embeddings = OpenAIEmbeddings(
-            model="text-embedding-3-small", dimensions=256
-        ),
+        literature_review_agent_llm: BaseChatModel | None = None,
+        generation_agent_llms: dict[str, BaseChatModel] | None = None,
+        reflection_agent_llms: dict[str, BaseChatModel] | None = None,
+        evolution_agent_llms: dict[str, BaseChatModel] | None = None,
+        meta_review_agent_llm: BaseChatModel | None = None,
+        supervisor_agent_llm: BaseChatModel | None = None,
+        final_report_agent_llm: BaseChatModel | None = None,
+        proximity_agent_embedding_model: Embeddings | None = None,
         specialist_fields: list[str] | None = None,
     ):
-        # TODO: Add functionality for overriding GPTResearcher config.
-        self.literature_review_agent_llm = literature_review_agent_llm
-        self.generation_agent_llms = generation_agent_llms
-        self.reflection_agent_llms = reflection_agent_llms
-        self.evolution_agent_llms = evolution_agent_llms
-        self.meta_review_agent_llm = meta_review_agent_llm
-        self.supervisor_agent_llm = supervisor_agent_llm
-        self.proximity_agent_embedding_model = proximity_agent_embedding_model
-        self.final_report_agent_llm = final_report_agent_llm
+        clients = {}
+
+        def client(model):
+            if model not in clients:
+                clients[model] = make_chat(model)
+            return clients[model]
+
+        def pool(custom):
+            if custom is not None:
+                return custom
+            return {model: client(model) for model in RESEARCH_MODELS}
+
+        self.literature_review_agent_llm = literature_review_agent_llm or client(ANTHROPIC)
+        self.generation_agent_llms = pool(generation_agent_llms)
+        self.reflection_agent_llms = pool(reflection_agent_llms)
+        self.evolution_agent_llms = pool(evolution_agent_llms)
+        self.meta_review_agent_llm = meta_review_agent_llm or client(FAST)
+        self.supervisor_agent_llm = supervisor_agent_llm or client(ANTHROPIC)
+        self.final_report_agent_llm = final_report_agent_llm or client(ANTHROPIC)
+        self.proximity_agent_embedding_model = proximity_agent_embedding_model or OpenAIEmbeddings(
+            model="text-embedding-3-small", dimensions=256
+        )
         if specialist_fields is None:
             self.specialist_fields = ["biology"]
         else:
@@ -238,8 +214,8 @@ class CoscientistFramework:
             reasoning_types = np.random.choice(self.list_reasoning_types(), 2).tolist()
 
             agent_names = [
-                f"{llm_name}_{field}"
-                for llm_name, field in zip(llm_names, specialist_fields)
+                f"{i}_{llm_name}_{field}"
+                for i, (llm_name, field) in enumerate(zip(llm_names, specialist_fields))
             ]
             config = CollaborativeConfig(
                 agent_names=agent_names,
@@ -312,10 +288,13 @@ class CoscientistFramework:
         """
         for _ in range(n_hypotheses):
             self._generate_new_hypothesis()
-            self.state_manager.advance_hypothesis(kind="generated")
+            self.state_manager.advance_hypothesis(
+                kind="generated", embeddings=self.config.proximity_agent_embedding_model
+            )
 
         # Now run through the review queue and perform deep verification
-        self.process_reflection_queue()
+        # The synchronous reflection graph owns its own research event loop.
+        await asyncio.to_thread(self.process_reflection_queue)
         self.state_manager.update_proximity_graph_edges()
 
     async def evolve_hypotheses(self, n_hypotheses: int = 4) -> None:
@@ -358,7 +337,9 @@ class CoscientistFramework:
             self.state_manager.add_evolved_hypothesis(
                 final_evolution_state["evolved_hypothesis"]
             )
-            self.state_manager.advance_hypothesis(kind="evolved")
+            self.state_manager.advance_hypothesis(
+                kind="evolved", embeddings=self.config.proximity_agent_embedding_model
+            )
 
         # Run one round instance of evolving the top ranked hypotheses
         # into something new
@@ -376,13 +357,16 @@ class CoscientistFramework:
         )
 
         # Move the evolved hypotheses to the reflection queue
-        self.state_manager.advance_hypothesis(kind="evolved")
+        self.state_manager.advance_hypothesis(
+            kind="evolved", embeddings=self.config.proximity_agent_embedding_model
+        )
 
         # TODO: Do we have to worry about reflecting on hypotheses that are
         # already in the reflection queue but weren't advanced yet?
         # Do we always want to run reflection immediately after a hypothesis
         # is generated?
-        self.process_reflection_queue()
+        # The synchronous reflection graph owns its own research event loop.
+        await asyncio.to_thread(self.process_reflection_queue)
 
         # Move the reviewed hypothesis to the EloTournament.
         self.state_manager.update_proximity_graph_edges()
@@ -404,6 +388,8 @@ class CoscientistFramework:
         self.state_manager.update_literature_review(final_lit_review_state)
 
     async def run_tournament(self, k_bracket: int = 8) -> None:
+        if self.state_manager.num_tournament_hypotheses < 2:
+            raise ValueError("At least two hypotheses must pass review for a tournament")
         k_bracket = min(
             k_bracket,
             2 ** math.floor(math.log2(self.state_manager.num_tournament_hypotheses)),
@@ -464,4 +450,4 @@ class CoscientistFramework:
             self.state_manager.add_action(current_action)
             _ = await getattr(self, current_action)()
 
-        return self.state_manager.final_report, self.state_manager.meta_reviews[-1]
+        return self.state_manager.final_report, self.state_manager.meta_review

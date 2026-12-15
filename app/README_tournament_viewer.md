@@ -21,7 +21,8 @@ A comprehensive Streamlit application for visualizing and exploring Coscientist 
 ## Installation
 
 ```bash
-pip install -r viewer_requirements.txt
+# From the repository root with your virtual environment active
+python -m pip install -e '.[viewer]'
 ```
 
 ## Usage
@@ -29,7 +30,7 @@ pip install -r viewer_requirements.txt
 ### Starting the App
 
 ```bash
-streamlit run tournament_viewer.py
+python -m streamlit run app/tournament_viewer.py
 ```
 
 ### Loading Data
@@ -132,4 +133,4 @@ Potential improvements could include:
 - Edge thickness proportional to similarity strength
 - Filtering by community or hypothesis attributes
 - Export functionality for graphs and rankings
-- Additional layout algorithms (circular, hierarchical, etc.) 
+- Additional layout algorithms (circular, hierarchical, etc.)

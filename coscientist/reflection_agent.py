@@ -25,8 +25,6 @@ import os
 import re
 from typing import Optional, TypedDict
 
-from gpt_researcher import GPTResearcher
-from gpt_researcher.utils.enum import Tone
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.graph import END, StateGraph
@@ -87,7 +85,7 @@ def parse_assumption_decomposition(markdown_text: str) -> dict[str, list[str]]:
 
     # Split by numbered assumption headers (1. **[Assumption]** or similar)
     # This regex looks for: number, period, space, **[text]**
-    sections = re.split(r"\n\d+\.\s+\*\*([^*]+)\*\*", markdown_text)
+    sections = re.split(r"(?:^|\n)\d+\.\s+\*\*([^*]+)\*\*", markdown_text)
 
     # The first section is usually intro text, skip it
     # Pairs are: (assumption_text, section_content)
@@ -140,11 +138,11 @@ def desk_reject_node(state: ReflectionState, llm: BaseChatModel) -> ReflectionSt
         "desk_reject", hypothesis=state["hypothesis_to_review"].hypothesis
     )
     response = llm.invoke(prompt)
-    passed = "pass" in response.content.split("FINAL EVALUATION:")[-1].lower()
+    passed = "pass" in response.text.split("FINAL EVALUATION:")[-1].lower()
 
     return {
         "passed_initial_filter": passed,
-        "initial_filter_assessment": response.content,
+        "initial_filter_assessment": response.text,
     }
 
 
@@ -171,7 +169,7 @@ def hypothesis_simulation_node(
     )
     response = llm.invoke(prompt)
 
-    return {"_causal_reasoning": response.content}
+    return {"_causal_reasoning": response.text}
 
 
 def assumption_decomposer_node(
@@ -200,10 +198,10 @@ def assumption_decomposer_node(
     response = llm.invoke(prompt)
 
     # Parse the assumptions into structured format
-    parsed_assumptions = parse_assumption_decomposition(response.content)
+    parsed_assumptions = parse_assumption_decomposition(response.text)
 
     return {
-        "_refined_assumptions": response.content,
+        "_refined_assumptions": response.text,
         "_parsed_assumptions": parsed_assumptions,
     }
 
@@ -257,7 +255,7 @@ def deep_verification_node(
         parent_uid=state["hypothesis_to_review"].parent_uid,
         causal_reasoning=state["_causal_reasoning"],
         assumption_research_results=state["_assumption_research_results"],
-        verification_result=response.content,
+        verification_result=response.text,
     )
 
     return {
@@ -355,8 +353,9 @@ def build_deep_verification_agent(
     graph.add_edge("assumption_decomposer", "assumption_researcher")
 
     # Both parallel nodes feed into sync node, then to verification
-    graph.add_edge("assumption_researcher", "sync_parallel_results")
-    graph.add_edge("hypothesis_simulation", "sync_parallel_results")
+    graph.add_edge(
+        ["assumption_researcher", "hypothesis_simulation"], "sync_parallel_results"
+    )
     graph.add_edge("sync_parallel_results", "deep_verification")
 
     # Final verification connects to end
@@ -390,6 +389,9 @@ async def _write_assumption_research_report(assumption_evaluation_query: str) ->
     str
         The research report
     """
+    from gpt_researcher import GPTResearcher
+    from gpt_researcher.utils.enum import Tone
+
     researcher = GPTResearcher(
         query=assumption_evaluation_query,
         report_type="research_report",

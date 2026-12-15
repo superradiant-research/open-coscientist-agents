@@ -7,11 +7,10 @@ import streamlit as st
 from coscientist.global_state import CoscientistState
 
 
-def load_coscientist_state(filepath: str) -> Optional[CoscientistState]:
-    """Load a CoscientistState from a pickle file."""
+def load_coscientist_state(stream) -> Optional[CoscientistState]:
+    """Load a CoscientistState from a trusted upload."""
     try:
-        with open(filepath, "rb") as f:
-            return pickle.load(f)
+        return pickle.load(stream)
     except Exception as e:
         st.error(f"Error loading state file: {e}")
         return None

@@ -142,6 +142,6 @@ def _supervisor_decision_node(
         ],
     )
 
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     action, decision_reasoning = _parse_supervisor_response(response_content)
     return {**state, "action": action, "decision_reasoning": decision_reasoning}

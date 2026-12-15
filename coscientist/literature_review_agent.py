@@ -12,8 +12,6 @@ import os
 import re
 from typing import TypedDict
 
-from gpt_researcher import GPTResearcher
-from gpt_researcher.utils.enum import Tone
 from langchain_core.language_models.chat_models import BaseChatModel
 from langgraph.graph import END, StateGraph
 
@@ -63,7 +61,7 @@ def _topic_decomposition_node(
         subtopics=state.get("subtopics", ""),
         meta_review=state.get("meta_review", ""),
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
 
     # Parse the topics from the markdown response
     subtopics = parse_topic_decomposition(response_content)
@@ -71,10 +69,9 @@ def _topic_decomposition_node(
     if not subtopics:
         raise ValueError("Failed to parse any topics from decomposition response")
 
-    if state.get("subtopics", False):
-        subtopics = state["subtopics"] + subtopics
-
-    return {"subtopics": subtopics}
+    existing = state.get("subtopics", [])
+    new = [topic for topic in dict.fromkeys(subtopics) if topic and topic not in existing]
+    return {"subtopics": existing + new[:state["max_subtopics"]]}
 
 
 async def _write_subtopic_report(subtopic: str, main_goal: str) -> str:
@@ -94,6 +91,9 @@ async def _write_subtopic_report(subtopic: str, main_goal: str) -> str:
         The research report
     """
     # Create a focused query combining the research focus and key terms
+    from gpt_researcher import GPTResearcher
+    from gpt_researcher.utils.enum import Tone
+
     researcher = GPTResearcher(
         query=subtopic,
         report_type="subtopic_report",
@@ -115,7 +115,9 @@ async def _parallel_research_node(
     """
     Node that conducts parallel research for all subtopics using GPTResearcher.
     """
-    subtopics = state["subtopics"]
+    # Reports and topics share insertion order, including on resume.
+    completed = len(state.get("subtopic_reports", []))
+    subtopics = state["subtopics"][completed:]
     main_goal = state["goal"]
 
     # Create research tasks for all subtopics

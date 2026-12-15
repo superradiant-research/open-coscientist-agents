@@ -2,14 +2,11 @@ import multiprocessing
 import time
 
 import streamlit as st
-from langchain_anthropic import ChatAnthropic
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_openai import ChatOpenAI
+from coscientist.models import RESEARCH_MODELS, make_chat
 
 # Import the background process functions
 from background import (
     check_coscientist_status,
-    cleanup_coscientist_run,
     coscientist_process_target,
     get_coscientist_results,
 )
@@ -19,22 +16,6 @@ from coscientist.configuration_agent import ConfigurationChatManager
 
 # Import coscientist framework components
 from coscientist.global_state import CoscientistState
-
-
-def get_llm_options():
-    """Get available LLM options for the chat interface."""
-    return {
-        "o3": ChatOpenAI(model="o3", max_tokens=5000, max_retries=3),
-        "Gemini 2.5 Pro": ChatGoogleGenerativeAI(
-            model="gemini-2.5-pro",
-            temperature=1.0,
-            max_retries=3,
-            max_tokens=5000,
-        ),
-        "Claude Sonnet 4": ChatAnthropic(
-            model="claude-sonnet-4-20250514", max_tokens=5000, max_retries=3
-        ),
-    }
 
 
 def display_configuration_page():
@@ -78,26 +59,30 @@ def display_configuration_page():
 
     with col2:
         # Model selection
-        llm_options = get_llm_options()
         selected_model = st.selectbox(
             "Select Language Model:",
-            options=list(llm_options.keys()),
-            index=1,  # Default to GPT-4o-mini
+            options=RESEARCH_MODELS,
+            index=1,
             help="Choose the language model for the configuration agent.",
         )
 
         # Start/Reset buttons
-        if st.button("🚀 Start New Conversation", type="primary"):
+        if st.button(
+            "🚀 Start New Conversation", type="primary",
+            disabled=st.session_state.coscientist_running,
+        ):
             if initial_goal.strip():
                 try:
                     with st.spinner("Initializing conversation..."):
-                        llm = llm_options[selected_model]
+                        llm = make_chat(selected_model, max_tokens=5000)
                         st.session_state.chat_manager = ConfigurationChatManager(
                             llm, initial_goal.strip()
                         )
                         st.session_state.conversation_started = True
                         st.session_state.chat_history = []
                         st.session_state.refined_goal = ""
+                        st.session_state.coscientist_result = None
+                        st.session_state.coscientist_error = None
 
                         # Get the initial agent message
                         initial_message = (
@@ -119,18 +104,6 @@ def display_configuration_page():
                     and st.session_state.coscientist_process.is_alive()
                 ):
                     st.session_state.coscientist_process.terminate()
-
-                # Clear the goal directory if a goal was set
-                if st.session_state.refined_goal:
-                    try:
-                        CoscientistState.clear_goal_directory(
-                            st.session_state.refined_goal
-                        )
-                        st.info(
-                            f"Cleared data for goal: {st.session_state.refined_goal}"
-                        )
-                    except Exception as e:
-                        st.warning(f"Could not clear goal directory: {e}")
 
                 st.session_state.chat_manager = None
                 st.session_state.conversation_started = False
@@ -183,8 +156,9 @@ def display_configuration_page():
                 if not st.session_state.coscientist_running:
                     if st.button("🚀 Launch Coscientist", type="primary"):
                         try:
-                            # Ensure the directory is clean before starting
-                            CoscientistState.clear_goal_directory(refined_goal)
+                            if CoscientistState.goal_directory(refined_goal).exists():
+                                st.warning("This goal already exists. Use Resume from Checkpoint or choose a distinct goal.")
+                                return
 
                             process = multiprocessing.Process(
                                 target=coscientist_process_target, args=(refined_goal,)
@@ -200,20 +174,17 @@ def display_configuration_page():
                 else:
                     st.button("🚀 Coscientist Running...", disabled=True)
 
-            # Handle coscientist execution
             if st.session_state.coscientist_running:
-                with st.spinner("🔬 Coscientist is running in the background..."):
-                    # Give it a moment before the first check
-                    time.sleep(5)
-                    st.rerun()  # Rerun to check status
+                process = st.session_state.coscientist_process
+                if process.is_alive():
+                    with st.spinner("Research is running in the background..."):
+                        time.sleep(2)
+                        st.rerun()
 
-            # Check status if it was running
-            if (
-                st.session_state.refined_goal
-                and not st.session_state.coscientist_result
-            ):
+                st.session_state.coscientist_running = False
                 status = check_coscientist_status(st.session_state.refined_goal)
-
+                if process.exitcode != 0 or status in ("idle", "running"):
+                    status = "error: Worker stopped without a result. Check saved checkpoints."
                 if status == "done":
                     st.session_state.coscientist_running = False
                     try:
@@ -225,7 +196,6 @@ def display_configuration_page():
                                 "final_report": final_report,
                                 "meta_review": meta_review,
                             }
-                            cleanup_coscientist_run(st.session_state.refined_goal)
                         st.success("🎉 Coscientist completed successfully!")
                         st.rerun()
                     except Exception as e:
@@ -236,16 +206,8 @@ def display_configuration_page():
                     st.session_state.coscientist_running = False
                     error_message = status.replace("error: ", "")
                     st.session_state.coscientist_error = error_message
-                    cleanup_coscientist_run(st.session_state.refined_goal)
                     st.error(f"Coscientist run failed: {error_message}")
                     st.rerun()
-
-                elif status == "running" and st.session_state.coscientist_running:
-                    st.info(
-                        "Coscientist is running. Feel free to navigate away or check back later."
-                    )
-                    if st.button("Refresh Status"):
-                        st.rerun()
 
             # Display error if it occurred
             if st.session_state.coscientist_error:
@@ -257,7 +219,10 @@ def display_configuration_page():
                 st.json(st.session_state.coscientist_result)
 
                 # Reset button to run again
-                if st.button("🔄 Run Coscientist Again"):
+                if st.button("🔄 Start a Different Goal"):
+                    st.session_state.conversation_started = False
+                    st.session_state.chat_manager = None
+                    st.session_state.refined_goal = ""
                     st.session_state.coscientist_result = None
                     st.session_state.coscientist_running = False
                     st.session_state.coscientist_process = None

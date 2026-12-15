@@ -1,12 +1,12 @@
 import hashlib
 import os
 import pickle
-import shutil
 from datetime import datetime
 from functools import wraps
 from pathlib import Path
 from typing import Literal, Optional, Union
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.language_models import BaseChatModel
 
 from coscientist.custom_types import ParsedHypothesis, ReviewedHypothesis
@@ -97,16 +97,15 @@ class CoscientistState:
         if os.path.exists(self._output_dir):
             raise FileExistsError(
                 f"Directory for goal already exists: {self._output_dir}\n"
-                f"Please use CoscientistState.load_latest(goal='{goal}') to resume, "
-                f"or call CoscientistState.clear_goal_directory('{goal}') to start fresh."
+                "Resume the saved run or choose a distinct goal."
             )
 
         # Create the directory
-        Path(self._output_dir).mkdir(parents=True, exist_ok=True)
+        Path(self._output_dir).mkdir(parents=True, exist_ok=False)
 
         # Store goal metadata for discoverability
         goal_file = os.path.join(self._output_dir, "goal.txt")
-        with open(goal_file, "w", encoding="utf-8") as f:
+        with open(goal_file, "x", encoding="utf-8") as f:
             f.write(goal)
 
     @staticmethod
@@ -176,28 +175,8 @@ class CoscientistState:
         return goals
 
     @classmethod
-    def clear_goal_directory(cls, goal: str) -> str:
-        """
-        Clear the directory for a specific goal.
-
-        Parameters
-        ----------
-        goal : str
-            The research goal whose directory should be cleared
-
-        Returns
-        -------
-        str
-            Confirmation message with the path that was cleared
-        """
-        goal_hash = cls._hash_goal(goal)
-        goal_dir = os.path.join(_OUTPUT_DIR, goal_hash)
-
-        if os.path.exists(goal_dir):
-            shutil.rmtree(goal_dir)
-            return f"Successfully cleared directory: {goal_dir}"
-        else:
-            return f"Directory does not exist: {goal_dir}"
+    def goal_directory(cls, goal: str) -> Path:
+        return Path(_OUTPUT_DIR) / cls._hash_goal(goal)
 
     # Persistence methods
     def save(self) -> str:
@@ -210,12 +189,12 @@ class CoscientistState:
             Path to the saved checkpoint file
         """
         # Generate filename with datetime and iteration
-        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")
         filename = f"coscientist_state_{timestamp}_iter_{self._iteration:04d}.pkl"
         filepath = os.path.join(self._output_dir, filename)
 
         # Save state to pickle file
-        with open(filepath, "wb") as f:
+        with open(filepath, "xb") as f:
             pickle.dump(self, f)
 
         # Increment iteration counter
@@ -612,7 +591,9 @@ class CoscientistStateManager:
         self._state.final_report = final_report
 
     @_maybe_save(n=3)
-    def advance_hypothesis(self, kind: Literal["generated", "evolved"]) -> None:
+    def advance_hypothesis(
+        self, kind: Literal["generated", "evolved"], embeddings: Embeddings | None = None
+    ) -> None:
         """
         Move a hypothesis from generation/evolution to the reflection queue.
 
@@ -653,7 +634,7 @@ class CoscientistStateManager:
         assert (
             self._state.proximity_graph is not None
         ), "Proximity graph is not initialized"
-        self._state.proximity_graph.add_hypothesis(parsed_hypothesis)
+        self._state.proximity_graph.add_hypothesis(parsed_hypothesis, embeddings)
 
     @_maybe_save(n=1)
     def advance_reviewed_hypothesis(self) -> None:
