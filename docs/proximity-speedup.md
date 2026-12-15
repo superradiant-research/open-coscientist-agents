@@ -4,6 +4,10 @@
 
 The original measurement of 35.48 to 18.30 milliseconds holds up. Two further experiments found **49.47% and 50.41% less time** to build the edges of a fresh 256-node graph. Both favored the revised code in 40 of 40 comparisons. The saving is about 17–19 milliseconds per build. Neither experiment measured model inference, search, embedding requests or a complete research run.
 
+![A fresh 256-node graph took 36.85 ms before the change and 18.13 ms afterward. Edge writes dropped from 65,280 to 32,640.](../assets/proximity-speedup.png)
+
+The bars show the median time for each version. The footer shows the median percentage saved within each pair of trials. The small grids illustrate the loop on eight nodes. Each colored square represents a write, and the blank diagonal excludes self-pairs. The counts beside the grids come from the full 256-node benchmark.
+
 ## What the code stopped doing
 
 A similarity graph is undirected. If the old loop visited A and B, it wrote the edge A–B. Later it visited B and A and updated the same edge a second time. The graph looked correct either way, so counting final edges alone missed the redundant work.
@@ -36,6 +40,10 @@ For *k* connected nodes and *m* additions, both versions must write *km* edges b
 The framework starts with four proposals and normally generates two more at a time. The four-node result was sensitive to which version ran first and is inconclusive. Adding two to 24 saved just one write, from 50 to 49. The measured gap of 0.06 ms includes setup inside the method and should not be attributed entirely to that one write.
 
 An independent subagent used four warm-up pairs and alternated old-first and new-first across 40 measured pairs. Its fresh 256-node medians were 34.65 and 17.69 ms, with a paired reduction of 49.47% (95% interval 47.74–50.31%). Reversing execution order gave nearly identical reductions of 49.47% and 49.44%. Adding four to 20 saved 16.33%, while adding four to 252 saved 4.74% (29/40 wins). These are separate runs on the same machine.
+
+## Reproducing the chart
+
+The [plotting script](../benchmarks/plot_proximity.py) reads the [saved samples](../benchmarks/proximity-results.json) and calculates the medians and paired reduction directly. From the repository root in an environment with Pillow 10 or newer and Helvetica Neue or DejaVu Sans, run `python -m benchmarks.plot_proximity chart.png`. Choose a new filename for each export.
 
 ## Correctness and reproduction
 

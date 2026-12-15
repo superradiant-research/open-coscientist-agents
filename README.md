@@ -102,12 +102,13 @@ cosci = CoscientistFramework(config, state_manager)
 final_report, final_meta_review = asyncio.run(cosci.run())
 ```
 
-## Performance & Scalability
+## Performance
 
-In principle, this system can be easily scaled with asynchronous execution of many tasks. In practice, API rate limits make it difficult to run in parallel. Future work will explore ways to get around this by smartly allocating work to different providers.
+On a fresh graph of 256 hypotheses, median edge construction time fell from **36.85 ms to 18.13 ms**. The original loop wrote each undirected edge twice, once for A–B and again for B–A. The revised loop writes each pair once and preserves all 32,640 edges.
 
-Currently designed to work with 20-30 hypotheses in a tournament. Scaling that to more will require optimizations like smarter prioritization of head-to-head matches, summarizing context to make meta-review tractable, and actually supporting asynchronous execution.
+![Median edge construction time fell from 36.85 to 18.13 milliseconds as writes fell from 65,280 to 32,640. The updated loop won all 40 paired trials.](assets/proximity-speedup.png)
 
+The benefit shrinks when only a few hypotheses are added. In an independent run, adding four to 252 existing hypotheses took **4.74% less time**. The benchmark excludes embedding requests, search and inference. See the [verification report](docs/proximity-speedup.md) for paired timings, uncertainty and correctness checks.
 
 ## Caveats and sharp edges
 
