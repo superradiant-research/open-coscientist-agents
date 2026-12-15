@@ -140,7 +140,7 @@ def _meta_review_node(
         ratings=ratings_text,
         debates=debates_text,
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     return {**state, "result": response_content}
 
 
@@ -179,5 +179,5 @@ def _top_hypotheses_review_node(
         top_hypotheses=top_hypotheses_text,
         reviews=reviews_text,
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     return {**state, "result": response_content}

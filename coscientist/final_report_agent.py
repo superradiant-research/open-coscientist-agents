@@ -122,5 +122,5 @@ def _final_report_node(
         hypotheses_by_ranking=hypotheses_by_ranking_text,
         top_ranked_hypotheses=top_ranked_hypotheses_text,
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     return {**state, "result": response_content}

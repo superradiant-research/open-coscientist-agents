@@ -97,7 +97,7 @@ def _evolve_from_feedback_node(
         review=state["parent_hypothesis"].verification_result,
         meta_review=state["meta_review"],
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     parsed_hypothesis = parse_hypothesis_markdown(response_content)
     parsed_hypothesis.parent_uid = state["parent_hypothesis"].uid
     return {**state, "evolved_hypothesis": parsed_hypothesis}
@@ -123,7 +123,7 @@ def _out_of_the_box_node(
         goal=state["goal"],
         hypotheses=hypotheses_text,
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     parsed_hypothesis = parse_hypothesis_markdown(response_content)
     return {**state, "evolved_hypothesis": parsed_hypothesis}
 

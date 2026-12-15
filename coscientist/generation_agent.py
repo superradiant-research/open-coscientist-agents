@@ -115,7 +115,7 @@ def _independent_generation_node(
         meta_review=meta_review,
         reasoning_type=reasoning_type.value,
     )
-    response_content = llm.invoke(prompt).content
+    response_content = llm.invoke(prompt).text
     return {**state, "_raw_result": response_content}
 
 

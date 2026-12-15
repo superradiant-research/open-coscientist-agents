@@ -41,7 +41,7 @@ def create_agent_node_fn(
 
         # Generate response
         prompt = load_prompt(prompt_name, **prompt_kwargs)
-        response = llm.invoke(prompt).content
+        response = llm.invoke(prompt).text
 
         return {**state, "transcript": state["transcript"] + [(agent_name, response)]}
 

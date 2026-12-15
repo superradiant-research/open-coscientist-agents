@@ -2,7 +2,7 @@
 
 A comprehensive multi-agent system for AI-driven scientific discovery based on Google DeepMind's [AI co-scientist](https://arxiv.org/abs/2502.18864), built with LangGraph and [GPT Researcher](https://github.com/assafelovic/gpt-researcher). The aim is for this system to accelerate scientific research through collaborative AI agents that generate, critique, rank, and evolve scientific hypotheses using tournament-style competition.
 
-This implementation uses `Gemini 2.5 Pro`, `Claude Sonnet 4`, and `o3` in collaboration and competition.
+The default agents use [Gemini 4 Carbon](https://aistudio.google.com/models/carbon), [Claude Sonnet 5.5](https://platform.claude.com/docs/en/models/sonnet-5-5/overview), and [GPT-6.3 Astra](https://developers.openai.com/api/docs/models/gpt-6.3-astra). See the [upgrade paper](docs/modernizing-coscientist.md) for measurements and limits.
 
 ![App Demo](assets/app_demo.gif)
 
@@ -33,21 +33,23 @@ This implementation uses `Gemini 2.5 Pro`, `Claude Sonnet 4`, and `o3` in collab
 
 ### Prerequisites
 - Python 3.12 or higher
-- A boatload of API keys
+- The dashboard can open without credentials. Full runs use all four keys below and incur usage charges.
 
-### Install from PyPI (Coming Soon)
+### Install from source
 ```bash
-pip install open-coscientist-agents
-```
-
-### Install from Source
-```bash
-git clone https://github.com/conradry/open-coscientist-agents.git
+git clone git@github.com:superradiant-research/open-coscientist-agents.git
 cd open-coscientist-agents
-pip install -e .
+python3.13 -m venv .venv
+source .venv/bin/activate
+python -m pip install -e '.[viewer]'
 ```
 
 ## Configuration
+
+The model selector controls the initial conversation. Generation, reflection and evolution sample all three models. Sonnet handles planning, supervision and reporting. [Gemini 3.6 Flash](https://aistudio.google.com/docs/models/gemini-3.6-flash) handles ranking and meta-review. Pass custom clients to `CoscientistConfig` to override agent roles.
+
+GPT Researcher 0.17 consumes plain text in its streaming path. Its separate [configuration](coscientist/researcher_config.json) uses [OpenAI](https://developers.openai.com/api/docs/models) Chat Completions for fast (GPT-6 Luna), smart (GPT-6.2 Sol) and strategic (GPT-6.3 Astra) calls. The main agents handle structured responses directly.
+
 
 ### Environment Variables
 Set up your API keys for model providers:
@@ -72,9 +74,7 @@ export LANGSMITH_PROJECT="your-langsmith-project"
 ### Web Interface
 Launch the interactive dashboard:
 ```bash
-cd app
-pip install -r viewer_requirements.txt
-streamlit run tournament_viewer.py
+python -m streamlit run app/tournament_viewer.py
 ```
 
 Features include:
@@ -102,17 +102,18 @@ cosci = CoscientistFramework(config, state_manager)
 final_report, final_meta_review = asyncio.run(cosci.run())
 ```
 
-## Performance & Scalability
+## Performance
 
-In principle, this system can be easily scaled with asynchronous execution of many tasks. In practice, API rate limits make it difficult to run in parallel. Future work will explore ways to get around this by smartly allocating work to different providers.
+On a fresh graph of 256 hypotheses, median edge construction time fell from **36.85 ms to 18.13 ms**. The original loop wrote each undirected edge twice, once for A–B and again for B–A. The revised loop writes each pair once and preserves all 32,640 edges.
 
-Currently designed to work with 20-30 hypotheses in a tournament. Scaling that to more will require optimizations like smarter prioritization of head-to-head matches, summarizing context to make meta-review tractable, and actually supporting asynchronous execution.
+![Median edge construction time fell from 36.85 to 18.13 milliseconds as writes fell from 65,280 to 32,640. The updated loop won all 40 paired trials.](assets/proximity-speedup.png)
 
+The benefit shrinks when only a few hypotheses are added. In an independent run, adding four to 252 existing hypotheses took **4.74% less time**. The benchmark excludes embedding requests, search and inference. See the [verification report](docs/proximity-speedup.md) for paired timings, uncertainty and correctness checks.
 
 ## Caveats and sharp edges
 
 - The system isn't fully configurable and there are fields that are hardcoded (like number of hypotheses, subtopics for literature review, etc.).
-- Obviously no tests or evaluations yet. Getting feedback will help to steer this project in the right direction for research usefulness.
+- Run `python -m pip install pytest` in the active environment, then `python -m pytest` for offline checks and `python -m benchmarks.proximity` for the graph benchmark. These checks do not evaluate scientific quality.
 
 ## Contributing
 

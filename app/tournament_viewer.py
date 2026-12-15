@@ -1,5 +1,3 @@
-import os
-
 import streamlit as st
 
 # Import from modular pages
@@ -47,7 +45,6 @@ def main():
 
     # Variables for file handling
     selected_file = None
-    temp_path = None
     state = None
 
     # Sidebar for file selection (only for pages that need state files)
@@ -117,21 +114,11 @@ def main():
             st.markdown("**Or upload a file:**")
             uploaded_file = st.file_uploader("Upload .pkl file", type="pkl")
 
-            if uploaded_file is not None:
-                # Save uploaded file temporarily
-                temp_path = f"temp_{uploaded_file.name}"
-                with open(temp_path, "wb") as f:
-                    f.write(uploaded_file.getbuffer())
-                selected_file = temp_path
-
-        # Load state if goal is selected
-        if selected_file:
-            # If it's a temp file (uploaded), use the original function
-            if selected_file.startswith("temp_"):
-                state = load_coscientist_state(selected_file)
-            else:
-                # It's a goal text, use the new function
-                state = load_coscientist_state_by_goal(selected_file)
+        if uploaded_file is not None:
+            if st.checkbox("I trust the source of this pickle file and its contents"):
+                state = load_coscientist_state(uploaded_file)
+        elif selected_file:
+            state = load_coscientist_state_by_goal(selected_file)
 
     # Display appropriate page based on navigation
     if page == "Configuration Agent":
@@ -294,10 +281,6 @@ def main():
             display_final_report_page(state)
     elif page == "Resume from Checkpoint":
         display_resume_page()
-
-    # Clean up temp file if it was uploaded
-    if temp_path and os.path.exists(temp_path):
-        os.remove(temp_path)
 
 
 if __name__ == "__main__":

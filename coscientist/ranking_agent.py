@@ -175,7 +175,7 @@ class EloTournament:
         # Load and format the prompt
         if prompt_name == "tournament":
             formatted_prompt = load_prompt(prompt_name, **prompt_input)
-            response_text = llm.invoke(formatted_prompt).content
+            response_text = llm.invoke(formatted_prompt).text
         elif prompt_name == "simulated_debate":
             agent = _build_debate_agent(
                 agent_names=["scientist"], llms={"scientist": llm}, max_turns=10
@@ -216,7 +216,7 @@ class EloTournament:
             return
 
         # Use itertools.combinations to get unique pairs
-        for id1, id2 in list(itertools.combinations(hypo_ids, 2)):
+        for id1, id2 in itertools.combinations(hypo_ids, 2):
             hypo1 = self.hypotheses[id1]
             hypo2 = self.hypotheses[id2]
             rating1 = self.ratings[id1]
@@ -298,7 +298,10 @@ class EloTournament:
                     self.ratings[id1] = new_rating1
                     self.ratings[id2] = new_rating2
                 else:
-                    winner_id = id1 if previous_outcome.winner == 1 else id2
+                    winner_id = (
+                        previous_outcome.uid1 if previous_outcome.winner == 1
+                        else previous_outcome.uid2
+                    )
 
                 next_round_ids.append(winner_id)
 

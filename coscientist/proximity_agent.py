@@ -6,6 +6,7 @@ Proximity agent
 
 import networkx as nx
 import numpy as np
+from langchain_core.embeddings import Embeddings
 from langchain_openai import OpenAIEmbeddings
 from sklearn.metrics.pairwise import cosine_similarity
 
@@ -24,9 +25,15 @@ class ProximityGraph:
     def __init__(self):
         self.graph = nx.Graph()
 
-    def add_hypothesis(self, hypothesis: ParsedHypothesis):
-        """Add a hypothesis to the graph."""
-        embedding = create_embedding(hypothesis.hypothesis)
+    def add_hypothesis(
+        self, hypothesis: ParsedHypothesis, embeddings: Embeddings | None = None
+    ):
+        """Keep clients out of the serialized graph."""
+        embedding = (
+            np.asarray(embeddings.embed_query(hypothesis.hypothesis))
+            if embeddings is not None
+            else create_embedding(hypothesis.hypothesis)
+        )
         self.graph.add_node(
             hypothesis.uid, hypothesis=hypothesis.hypothesis, embedding=embedding
         )
@@ -36,15 +43,16 @@ class ProximityGraph:
     ):
         """Compute the weighted edges between two sets of hypotheses."""
         embeddings_x = [self.graph.nodes[id]["embedding"] for id in hypothesis_ids_x]
-        embeddings_y = [self.graph.nodes[id]["embedding"] for id in hypothesis_ids_y]
+        # Within one batch each undirected edge needs only one insertion.
+        same_batch = hypothesis_ids_x is hypothesis_ids_y
+        embeddings_y = None if same_batch else [
+            self.graph.nodes[node]["embedding"] for node in hypothesis_ids_y
+        ]
         similarities = cosine_similarity(embeddings_x, embeddings_y)
-        # return similarities
-        # Add the edges with weights to the graph
         for i, id_x in enumerate(hypothesis_ids_x):
-            for j, id_y in enumerate(hypothesis_ids_y):
-                if id_x == id_y:
-                    continue
-                self.graph.add_edge(id_x, id_y, weight=similarities[i, j])
+            start = i + 1 if same_batch else 0
+            for j in range(start, len(hypothesis_ids_y)):
+                self.graph.add_edge(id_x, hypothesis_ids_y[j], weight=similarities[i, j])
 
     def update_edges(self):
         """
@@ -72,13 +80,12 @@ class ProximityGraph:
 
     def get_pruned_graph(self, min_weight: float = 0.85) -> nx.Graph:
         """Get a pruned graph with edges with weight less than min_weight removed."""
-        pruned_graph = self.graph.copy()
-        edges_to_remove = [
-            (u, v)
-            for u, v, d in pruned_graph.edges(data=True)
-            if d["weight"] < min_weight
-        ]
-        pruned_graph.remove_edges_from(edges_to_remove)
+        pruned_graph = nx.Graph()
+        pruned_graph.add_nodes_from(self.graph.nodes(data=True))
+        pruned_graph.add_edges_from(
+            (u, v, data) for u, v, data in self.graph.edges(data=True)
+            if data["weight"] >= min_weight
+        )
         return pruned_graph
 
     def get_semantic_communities(
@@ -92,4 +99,6 @@ class ProximityGraph:
     @property
     def average_cosine_similarity(self) -> float:
         """Get the average cosine similarity of the graph."""
+        if not self.graph.number_of_edges():
+            return 0.0
         return np.mean([d["weight"] for u, v, d in self.graph.edges(data=True)]).item()

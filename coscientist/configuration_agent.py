@@ -108,16 +108,16 @@ def _configuration_node(
     response = llm.invoke(formatted_prompt)
 
     # Check if this is a final goal statement
-    is_complete = "FINAL GOAL:" in response.content
+    is_complete = "FINAL GOAL:" in response.text
     refined_goal = state.get("refined_goal", "")
 
     if is_complete:
         # Extract the final goal
         try:
-            refined_goal = response.content.split("FINAL GOAL:")[1].strip()
+            refined_goal = response.text.split("FINAL GOAL:")[1].strip()
         except IndexError:
             # Fallback if parsing fails
-            refined_goal = response.content
+            refined_goal = response.text
 
     return {
         "messages": [response],
@@ -217,8 +217,8 @@ class ConfigurationChatManager:
         messages = output.get("messages", [])
         if messages:
             latest_message = messages[-1]
-            if hasattr(latest_message, "content"):
-                return latest_message.content
+            if hasattr(latest_message, "text"):
+                return latest_message.text
 
         return "No response received from agent."
 
@@ -237,8 +237,8 @@ class ConfigurationChatManager:
         messages = self.current_state.get("messages", [])
         if messages:
             latest_message = messages[-1]
-            if hasattr(latest_message, "content"):
-                return latest_message.content
+            if hasattr(latest_message, "text"):
+                return latest_message.text
 
         return "No agent messages found."
 

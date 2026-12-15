@@ -1,46 +1,10 @@
-import asyncio
 import multiprocessing
-import os
 
 import streamlit as st
-from background import _get_done_file_path, check_coscientist_status
+from background import coscientist_process_target, check_coscientist_status
 from common import get_available_states
 
-from coscientist.framework import CoscientistConfig, CoscientistFramework
 from coscientist.global_state import CoscientistState, CoscientistStateManager
-
-
-def coscientist_resume_target(goal: str):
-    """The target function for resuming a Coscientist process."""
-    try:
-        # Load the existing state instead of creating a new one
-        initial_state = CoscientistState.load_latest(goal=goal)
-        if initial_state is None:
-            raise Exception(f"No existing state found for goal: {goal}")
-
-        config = CoscientistConfig()
-        state_manager = CoscientistStateManager(initial_state)
-        cosci = CoscientistFramework(config, state_manager)
-
-        # Run the framework
-        asyncio.run(cosci.run())
-
-    except Exception as e:
-        # Log error to a file in the goal directory
-        goal_hash = CoscientistState._hash_goal(goal)
-        output_dir = os.path.join(
-            os.environ.get("COSCIENTIST_DIR", os.path.expanduser("~/.coscientist")),
-            goal_hash,
-        )
-        if not os.path.exists(output_dir):
-            os.makedirs(output_dir)
-        with open(os.path.join(output_dir, "error.log"), "w") as f:
-            f.write(str(e))
-    finally:
-        # Create a "done" file to signal completion
-        done_file = _get_done_file_path(goal)
-        with open(done_file, "w") as f:
-            f.write("done")
 
 
 def display_resume_page():
@@ -161,7 +125,7 @@ def display_resume_page():
                 try:
                     # Start the resume process
                     st.session_state.resume_process = multiprocessing.Process(
-                        target=coscientist_resume_target, args=(selected_goal,)
+                        target=coscientist_process_target, args=(selected_goal, True)
                     )
                     st.session_state.resume_process.start()
                     st.session_state.resume_goal = selected_goal

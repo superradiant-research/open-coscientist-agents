@@ -1,69 +1,55 @@
 import asyncio
-import os
+import json
+from time import time_ns
+
+from portalocker import Lock
+from portalocker.exceptions import AlreadyLocked
 
 from coscientist.framework import CoscientistConfig, CoscientistFramework
 from coscientist.global_state import CoscientistState, CoscientistStateManager
 
 
-def _get_done_file_path(goal: str) -> str:
-    """Gets the path for the 'done' file for a given goal."""
-    goal_hash = CoscientistState._hash_goal(goal)
-    # This assumes _OUTPUT_DIR is consistent.
-    output_dir = os.path.join(
-        os.environ.get("COSCIENTIST_DIR", os.path.expanduser("~/.coscientist")),
-        goal_hash,
-    )
-    return os.path.join(output_dir, "done.txt")
+def _lock(goal):
+    directory = CoscientistState.goal_directory(goal)
+    directory.parent.mkdir(parents=True, exist_ok=True)
+    return Lock(directory.with_suffix(".lock"), mode="a", timeout=0, fail_when_locked=True)
 
 
-def coscientist_process_target(goal: str):
-    """The target function for the multiprocessing.Process."""
-    try:
-        # This will fail if the directory exists, which is what we want.
-        initial_state = CoscientistState(goal=goal)
-        config = CoscientistConfig()
-        state_manager = CoscientistStateManager(initial_state)
-        cosci = CoscientistFramework(config, state_manager)
-
-        # Run the framework
-        asyncio.run(cosci.run())
-
-    except Exception as e:
-        # Log error to a file in the goal directory
-        goal_hash = CoscientistState._hash_goal(goal)
-        output_dir = os.path.join(
-            os.environ.get("COSCIENTIST_DIR", os.path.expanduser("~/.coscientist")),
-            goal_hash,
-        )
-        if not os.path.exists(output_dir):
-            os.makedirs(output_dir)
-        with open(os.path.join(output_dir, "error.log"), "w") as f:
-            f.write(str(e))
-    finally:
-        # Create a "done" file to signal completion
-        done_file = _get_done_file_path(goal)
-        with open(done_file, "w") as f:
-            f.write("done")
+def coscientist_process_target(goal: str, resume: bool = False):
+    """Keep attempts separate so a prior error cannot mask a successful resume."""
+    with _lock(goal):
+        if resume:
+            state = CoscientistState.load_latest(goal=goal)
+            if state is None:
+                raise ValueError("No saved checkpoint")
+        else:
+            state = CoscientistState(goal=goal)
+            state.save()  # Even a failure during setup can be resumed.
+        directory = CoscientistState.goal_directory(goal)
+        result = directory / f"attempt-{time_ns()}.json"
+        try:
+            config = CoscientistConfig()
+            system = CoscientistFramework(config, CoscientistStateManager(state))
+            asyncio.run(system.run())
+            status = "done"
+        except Exception as exc:
+            status = f"error: {exc}"
+        with result.open("x", encoding="utf-8") as stream:
+            json.dump(status, stream)
 
 
 def check_coscientist_status(goal: str) -> str:
-    """Checks the status of a Coscientist run."""
-    goal_hash = CoscientistState._hash_goal(goal)
-    output_dir = os.path.join(
-        os.environ.get("COSCIENTIST_DIR", os.path.expanduser("~/.coscientist")),
-        goal_hash,
-    )
-
-    done_file = os.path.join(output_dir, "done.txt")
-    error_file = os.path.join(output_dir, "error.log")
-
-    if os.path.exists(done_file):
-        if os.path.exists(error_file):
-            with open(error_file, "r") as f:
-                error_message = f.read()
-            return f"error: {error_message}"
-        return "done"
-    return "running"
+    directory = CoscientistState.goal_directory(goal)
+    if not directory.exists():
+        return "idle"
+    try:
+        with _lock(goal):
+            latest = max(directory.glob("attempt-*.json"), default=None)
+            if latest is not None:
+                return json.loads(latest.read_text(encoding="utf-8"))
+            return "idle"
+    except AlreadyLocked:
+        return "running"
 
 
 def get_coscientist_results(goal: str) -> tuple[str, str]:
@@ -79,18 +65,3 @@ def get_coscientist_results(goal: str) -> tuple[str, str]:
         )
         return final_report_text, meta_review_text
     return "Results not found.", "Results not found."
-
-
-def cleanup_coscientist_run(goal: str):
-    """Cleans up files after a run."""
-    goal_hash = CoscientistState._hash_goal(goal)
-    output_dir = os.path.join(
-        os.environ.get("COSCIENTIST_DIR", os.path.expanduser("~/.coscientist")),
-        goal_hash,
-    )
-    done_file = os.path.join(output_dir, "done.txt")
-    error_file = os.path.join(output_dir, "error.log")
-    if os.path.exists(done_file):
-        os.remove(done_file)
-    if os.path.exists(error_file):
-        os.remove(error_file)
